@@ -1,0 +1,171 @@
+# Configuration for Kernel OT based Goal-Conditioned RL
+
+# ============================================================================
+# EXPERIMENT SETUP
+# ============================================================================
+
+experiment_name: "kernel_ot_paired_terminal"
+seed: 42
+
+# ============================================================================
+# DATA PREPARATION
+# ============================================================================
+
+data:
+  # Offline RL dataset
+  environment: "antmaze-large-navigate-v0"
+  num_transitions: 100000  # Subset for faster training
+  
+  # Goal states (fixed for entire experiment)
+  num_goal_states: 10
+  goal_state_save_path: "goal_states.pt"
+  transition_data_save_path: "transition_data.pt"
+
+# ============================================================================
+# TRANSITION KERNEL MODEL (Placeholder - user provides this)
+# ============================================================================
+
+transition_model:
+  # NOTE: These are placeholders. User will plug in their estimated q(s'|s)
+  model_type: "placeholder"  # "placeholder" or "path_to_checkpoint"
+  state_dim: 29
+  action_dim: 8
+  noise_dim: 16
+  hidden_dim: 128
+
+# ============================================================================
+# KERNEL EMBEDDING CONFIGURATION
+# ============================================================================
+
+kernel:
+  type: "IMQ"  # Inverse Multi-Quadratic Kernel (fixed, not learned)
+  # IMQ: K(x,y) = 1 / (1 + alpha*||x-y||^2)
+  
+  imq_alpha: 1.0  # Bandwidth for IMQ kernel
+  
+  # Other options (not used, just for reference):
+  # "RBF": K(x,y) = exp(-gamma*||x-y||^2)
+  # "Laplace": K(x,y) = exp(-gamma*||x-y||)
+
+# ============================================================================
+# LOSS CONFIGURATION
+# ============================================================================
+
+loss:
+  # Paired Transition Loss weight
+  lambda_paired: 1.0  # HIGH: Enforce data fidelity
+  
+  # Terminal State Loss weight
+  lambda_terminal: 0.5  # LOWER: Soft constraint for goal reaching
+  
+  # L_paired: ||K(s_j_gen) - K(s_j_data)||^2
+  # - m samples generated per initial state
+  # - averaged and compared to observed next state embedding
+  
+  # L_terminal: ||K(s_T) - K(goal)||^2
+  # - T-step rollouts from initial states
+  # - terminal states embedded and compared to goal embedding
+  
+# ============================================================================
+# SAMPLING CONFIGURATION
+# ============================================================================
+
+sampling:
+  # Number of next-state samples from q(s'|s) per initial state
+  m: 5  # Generate m candidates, average for L_paired
+  
+  # Rollout length for terminal loss
+  T: 20  # Number of steps to rollout: s_0 → s_1 → ... → s_T
+  
+  # Number of rollout trajectories for terminal loss
+  n_rollout_samples: 2  # Multiple trajectories per initial state
+  
+  # Number of initial states to sample per batch for L_terminal
+  n_initial_states: 32
+
+# ============================================================================
+# TRAINING CONFIGURATION
+# ============================================================================
+
+training:
+  # Learning dynamics
+  num_epochs: 5
+  batch_size: 64
+  learning_rate: 0.001
+  optimizer: "adam"  # "adam", "sgd"
+  
+  # Gradient clipping
+  gradient_clip_norm: 1.0
+  
+  # Loss computation frequency
+  # L_paired: every batch
+  # L_terminal: every n-th batch (saves compute)
+  terminal_loss_frequency: 2  # Compute every 2nd batch
+  
+# ============================================================================
+# EVALUATION CONFIGURATION
+# ============================================================================
+
+evaluation:
+  # How often to evaluate
+  eval_frequency: 100  # Evaluate every N batches
+  
+  # Evaluation metrics
+  num_eval_rollouts: 50  # Number of rollouts for evaluation
+  eval_rollout_length: 20  # Length of rollout trajectories
+  
+  # Distance threshold for success rate computation
+  success_thresholds: [5, 10, 15]  # Distance units
+  
+# ============================================================================
+# OUTPUT CONFIGURATION
+# ============================================================================
+
+output:
+  # Save directory for all outputs
+  save_dir: "./results"
+  
+  # Model checkpoints
+  save_model_frequency: 50  # Save every N batches
+  checkpoint_path: "./checkpoints"
+  
+  # Logging
+  log_frequency: 10  # Print stats every N batches
+  log_file: "training.log"
+  
+  # Visualizations
+  save_visualizations: true
+  plot_losses: true
+  plot_rollouts: true
+
+# ============================================================================
+# NOTES ON HYPERPARAMETERS
+# ============================================================================
+
+# lambda_paired vs lambda_terminal:
+#   - lambda_paired >> lambda_terminal
+#   - Data fidelity (paired) is primary objective
+#   - Goal reaching (terminal) is secondary objective
+#   - If model diverges from data: catastrophic (high lambda_paired)
+#   - If model doesn't reach goals: acceptable (low lambda_terminal)
+
+# m (number of samples for L_paired):
+#   - Higher m: better kernel estimate, more computation
+#   - Lower m: faster training, noisier gradient
+#   - Recommended: 2-5
+
+# T (rollout length for L_terminal):
+#   - Higher T: longer-term planning, but gradient flow issues
+#   - Lower T: local decisions, might not reach distant goals
+#   - Recommended: 3-10 steps
+#   - Too high T (>15): vanishing gradients through rollout
+
+# n_rollout_samples (rollout trajectories per state):
+#   - Higher: averaging stabilizes gradients
+#   - Lower: faster computation
+#   - Recommended: 1-3
+
+# IMQ kernel:
+#   - More robust than RBF in some settings
+#   - Smooth, no sharp cutoffs
+#   - alpha controls bandwidth: higher alpha → more local
